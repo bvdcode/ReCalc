@@ -49,24 +49,14 @@ def concurrency(text):
     return found.group(1) if found else "false"
 
 
-def group_is_per_commit_on_main(text):
-    """Does main get a concurrency group of its own per commit?
-
-    `cancel-in-progress: false` protects a run that is **already going**. It
-    does not protect one that is still *queued*: when a third request joins the
-    group, GitHub discards the pending one. So two merges landing minutes apart
-    left the commit between them with no CI — measured at 5 of 30 runs, and the
-    one inspected had **zero jobs**, so it never started.
-
-    That is this gate's own hole, one level down: it asserted the expression
-    and the outcome stayed broken. A group carrying `github.sha` on main means
-    nothing can supersede a main run, queued or otherwise.
-    """
+def keeps_queued_runs(text: str) -> bool:
+    """Each commit needs its own group or an explicit queue for pending runs."""
     block = re.search(r"^concurrency:\n((?:  .*\n|  #.*\n)+)", text, re.M)
     if not block:
         return False
     found = re.search(r"^  group: *(.+?) *$", block.group(1), re.M)
-    return bool(found and "github.sha" in found.group(1))
+    queued = re.search(r"^  queue: *max *$", block.group(1), re.M)
+    return bool(found and ("github.sha" in found.group(1) or queued))
 
 
 def main():
@@ -90,19 +80,9 @@ def main():
                 f"    whether main is releasable. Exclude main:\n"
                 f"      cancel-in-progress: ${{{{ github.ref != 'refs/heads/main' }}}}"
             )
-        # The expression above protects a run that has *started*. A queued run
-        # is still discarded when a newer request joins the group, so two
-        # merges close together left the commit between them with no CI —
-        # measured at 5 of 30, and the one inspected had zero jobs.
-        if not group_is_per_commit_on_main(text):
+        if not keeps_queued_runs(text):
             problems.append(
-                f"{path.name}: gates main, but its concurrency group is the "
-                f"same for every commit on main. `cancel-in-progress: false` "
-                f"protects a run that has started; a *queued* run is still "
-                f"discarded when a newer request joins the group.\n"
-                f"      Put the commit in the group on main:\n"
-                f"      group: ci-${{ github.workflow }}-${{ github.ref }}"
-                f"-${{ github.ref == 'refs/heads/main' && github.sha || 'branch' }}"
+                f"{path.name}: use a per-commit group or queue: max to retain pending runs"
             )
 
     if problems:

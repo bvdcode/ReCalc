@@ -1,6 +1,6 @@
-# OpenCalc
+# ReCalc
 
-[![CI](https://github.com/CasualOffice/opencalc/actions/workflows/ci.yml/badge.svg)](https://github.com/CasualOffice/opencalc/actions/workflows/ci.yml)
+[![Browser SDK](https://github.com/bvdcode/ReCalc/actions/workflows/release-sdk.yml/badge.svg)](https://github.com/bvdcode/ReCalc/actions/workflows/release-sdk.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-yellow.svg)](#status)
 
@@ -31,12 +31,21 @@ coordinating through Redis) is `docker compose -f docker-compose.cluster.yml up`
 
 ## Embed it in a web app
 
+ReCalc is a fork of [OpenCalc](https://github.com/CasualOffice/opencalc).
+Each [GitHub release](https://github.com/bvdcode/ReCalc/releases) includes one
+installable archive with the editor, WebAssembly engine, types and fonts.
+
 ```sh
-npm install @opencalc/sheet
+npm install https://github.com/bvdcode/ReCalc/releases/download/v0.1.0/recalc-0.1.0.tgz
+npx opencalc-assets public/opencalc
+```
+
+```html
+<opencalc-sheet assets-url="/opencalc/"></opencalc-sheet>
 ```
 
 ```js
-import "@opencalc/sheet";           // <opencalc-sheet style="height:600px">
+import "@bvdcode/recalc";
 
 const sheet = document.querySelector("opencalc-sheet");
 await sheet.ready;

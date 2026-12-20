@@ -19,6 +19,8 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { packageName, packRecalc } from "./pack-recalc.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WEBAPP = join(ROOT, "webapp");
@@ -54,18 +56,24 @@ const manifests = Object.fromEntries(
   ),
 );
 
-const version = manifests.sheet.version;
+const sdkVersion = manifests.sheet.version;
 for (const [name, pkg] of Object.entries(manifests)) {
-  if (pkg.version !== version) {
-    die(`version mismatch: sheet is ${version} but ${name} is ${pkg.version}`);
+  if (pkg.version !== sdkVersion) {
+    die(`version mismatch: sheet is ${sdkVersion} but ${name} is ${pkg.version}`);
   }
 }
-if (manifests.react.dependencies["@opencalc/sheet"] !== version) {
+if (manifests.react.dependencies["@opencalc/sheet"] !== sdkVersion) {
   die(
     `@opencalc/react depends on @opencalc/sheet ` +
-      `${manifests.react.dependencies["@opencalc/sheet"]}, not ${version}`,
+      `${manifests.react.dependencies["@opencalc/sheet"]}, not ${sdkVersion}`,
   );
 }
+
+const { values: { recalc } } = parseArgs({ options: { recalc: { type: "string" } } });
+if (recalc !== undefined && !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(recalc)) {
+  die("expected a release tag like v0.1.0");
+}
+const version = recalc?.slice(1) ?? sdkVersion;
 
 // ---------------------------------------------------------------------------
 // The engine must be built, and be the real thing.
@@ -269,10 +277,15 @@ await writeFile(
 // The same manifest `opencalc-assets` writes, so the package's own copy passes
 // the check it applies to a copied one. Without it every default install logs
 // a warning about assets it is itself shipping.
+const assetName = recalc ? packageName : manifests.sheet.name;
 await writeFile(
   join(dist, "opencalc-assets.json"),
-  `${JSON.stringify({ name: "@opencalc/sheet", version }, null, 2)}\n`,
+  `${JSON.stringify({ name: assetName, version }, null, 2)}\n`,
 );
+
+if (recalc) {
+  await packRecalc(ROOT, dist, manifests.sheet, version);
+}
 
 // ---------------------------------------------------------------------------
 // @opencalc/engine — the bindings alone.

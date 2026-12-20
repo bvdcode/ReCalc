@@ -140,46 +140,22 @@ OpenDoc's set:
 A weekly workflow re-runs `cargo audit` / `cargo deny` and a bounded seeded
 fuzz campaign against the XLSX package reader.
 
-## Release tags
+## Releases
 
-Releases are triggered by a **component-scoped tag**, never a bare `v0.0.0`.
-This repository ships more than one artefact, and the moment two release
-workflows watch the same tag namespace, tagging either one fires both — a
-failure that is invisible until the day it publishes something nobody meant to.
+Each push to `main` queues a [browser SDK build](../.github/workflows/release-sdk.yml).
+The first version is `v0.1.0`. Later pushes increment the patch number of the
+highest reachable stable release tag. A rerun on a tagged commit reuses its version.
 
-| Tag | Releases | Workflow |
+The build installs the archive into a clean project, checks calculation and XLSX
+round trips, then loads the editor and its modules in Chromium. After those checks,
+GitHub Releases receives the tested `recalc-<version>.tgz` and the full message
+of the commit that triggered the build.
+
+| Trigger | Release | Workflow |
 | --- | --- | --- |
-| `sdk-v*` | `@opencalc/sheet`, `@opencalc/engine`, `@opencalc/react` on npm | [`release-sdk.yml`](../.github/workflows/release-sdk.yml) |
-| `engine-v*` | the `casual-calc-*` crates on crates.io | reserved |
-| `desktop-v*` | the Tauri desktop app | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) |
-| `server-v*` | the `casualoffice/calc`, `calc-host` and `wopi` images on Docker Hub | [`release-images.yml`](../.github/workflows/release-images.yml) |
-
-Each namespace releases only its own artefact, so tagging `desktop-v0.0.4`
-leaves the Docker Hub images where the last `server-v*` tag put them, `latest`
-included. A release meant to move both needs both tags.
-
-```sh
-git tag sdk-v0.0.0
-git push origin sdk-v0.0.0
-```
-
-The version in the tag must equal the version in the packages; the workflow
-checks and refuses rather than publishing something the repository cannot be
-searched for. `sdk_v*` is accepted alongside `sdk-v*` so a mistyped separator
-is a release rather than a silent no-op, but the hyphen is canonical.
-
-Publishing credentials live on the **`release`** GitHub environment, not in
-repository secrets, so a release requires whatever protection rules that
-environment carries. `PKG_PASS` holds an npm access token with **read and write
-on the `@opencalc` scope** — scoped to the org rather than to named packages,
-because a token cannot be granted rights over a package that has never been
-published, which is every package on a first release.
-
-The workflow tries that secret as a token and confirms with `npm whoami` rather
-than guessing at its shape, and only falls back to treating it as an account
-password if that fails. The fallback exists for completeness and stops working
-the moment the account requires two-factor authentication for publishing; the
-token path is the supported one.
+| Push to `main` | ReCalc browser SDK on GitHub | [`release-sdk.yml`](../.github/workflows/release-sdk.yml) |
+| `desktop-v*` | Desktop app | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) |
+| `server-v*` | Server images | [`release-images.yml`](../.github/workflows/release-images.yml) |
 
 ## Future gates (not built yet)
 

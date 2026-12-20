@@ -28,46 +28,45 @@ const PORT = Number(process.env.OPENCALC_SDK_INSTALL_PORT ?? 8321);
 const run = (cmd, args, cwd) =>
   execFileSync(cmd, args, { cwd, stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
 
-// 1. Assemble the packages with the script that publishes them — not a copy of
-//    its logic, or this would test the copy.
-process.stdout.write(run(process.execPath, [path.join(ROOT, "sdk", "build-packages.mjs")], ROOT));
-
-// 2. Pack, exactly as `release-sdk.yml` does: `npm pack` applies `files` and
-//    `.npmignore`, which is part of what decides what a user receives.
-//    One fixed directory, wiped at the start of each run rather than at the
-//    end: Playwright stops this server with SIGKILL, so an exit handler never
-//    runs, and a temp directory per run left 20 MB behind every time. Under
-//    `test-results/`, it is gitignored and in CI's failure upload.
 const work = path.join(ROOT, "tests", "browser", "test-results", "sdk-install-fixture");
 fs.rmSync(work, { recursive: true, force: true });
 fs.mkdirSync(work, { recursive: true });
-const tarballs = path.join(work, "tarballs");
-fs.mkdirSync(tarballs);
-const packed = run("npm", ["pack", "--silent", "--pack-destination", tarballs],
-  path.join(ROOT, "sdk", "packages", "sheet")).trim().split("\n").pop();
-const tarball = path.join(tarballs, packed);
 
-// 3. Install it into an app that has never seen this repository.
+function packageUnderTest() {
+  if (process.env.RECALC_TARBALL) {
+    return { name: "@bvdcode/recalc", tarball: path.resolve(ROOT, process.env.RECALC_TARBALL) };
+  }
+  process.stdout.write(run(process.execPath, [path.join(ROOT, "sdk", "build-packages.mjs")], ROOT));
+  const packed = run("npm", ["pack", "--silent", "--pack-destination", work],
+    path.join(ROOT, "sdk", "packages", "sheet")).trim().split("\n").pop();
+  return { name: "@opencalc/sheet", tarball: path.join(work, packed) };
+}
+
+const { name, tarball } = packageUnderTest();
 const app = path.join(work, "app");
 fs.mkdirSync(app);
 fs.writeFileSync(path.join(app, "package.json"),
   JSON.stringify({ name: "opencalc-install-fixture", private: true, version: "0.0.0" }, null, 2));
 run("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline", "--ignore-scripts", tarball], app);
+if (process.env.RECALC_TARBALL) {
+  fs.copyFileSync(new URL("./engine.mjs", import.meta.url), path.join(app, "engine.mjs"));
+  run(process.execPath, ["engine.mjs"], app);
+}
 
 // No bundler: an import map is how a plain page resolves the bare specifier,
 // and it points into `node_modules` as installed.
 fs.writeFileSync(path.join(app, "index.html"), `<!doctype html>
 <html><head><meta charset="utf-8"><title>install fixture</title>
 <script type="importmap">
-{ "imports": { "@opencalc/sheet": "./node_modules/@opencalc/sheet/dist/embed.js" } }
+{ "imports": { "${name}": "./node_modules/${name}/dist/embed.js" } }
 </script></head>
 <body style="margin:0">
   <opencalc-sheet id="sheet" style="display:block;height:600px;width:1100px"></opencalc-sheet>
-  <script type="module">import "@opencalc/sheet";</script>
+  <script type="module">import "${name}";</script>
 </body></html>
 `);
 
-process.stdout.write(`sdk-install: installed ${packed} into ${app}\n`);
+process.stdout.write(`sdk-install: installed ${path.basename(tarball)} into ${app}\n`);
 
 // 4. Serve it statically. Correct media types — `application/wasm` matters to
 //    `instantiateStreaming` — and nothing else: no stamping, no rewriting, no
@@ -86,7 +85,7 @@ const TYPES = {
 };
 
 /// The installed package's JavaScript modules, as paths under `dist/`.
-const installed = path.join(app, "node_modules", "@opencalc", "sheet", "dist");
+const installed = path.join(app, "node_modules", name, "dist");
 const modules = fs.readdirSync(installed, { recursive: true })
   .filter((f) => f.endsWith(".js"))
   .map((f) => f.split(path.sep).join("/"))
@@ -95,7 +94,7 @@ const modules = fs.readdirSync(installed, { recursive: true })
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://fixture");
   if (url.pathname === "/__installed") {
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(modules));
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name, modules }));
     return;
   }
   const file = path.join(app, decodeURIComponent(url.pathname));

@@ -49,7 +49,7 @@ if (!target.startsWith(process.cwd())) {
   process.exit(1);
 }
 
-const { version } = JSON.parse(
+const { name, version } = JSON.parse(
   await readFile(resolve(HERE, "../package.json"), "utf8"),
 );
 
@@ -60,10 +60,10 @@ await cp(DIST, target, { recursive: true });
 // copy leaves no claim that the directory is complete.
 await writeFile(
   resolve(target, "opencalc-assets.json"),
-  `${JSON.stringify({ name: "@opencalc/sheet", version }, null, 2)}\n`,
+  `${JSON.stringify({ name, version }, null, 2)}\n`,
 );
 
 process.stdout.write(
-  `opencalc-assets: copied @opencalc/sheet ${version} to ${target}\n` +
+  `opencalc-assets: copied ${name} ${version} to ${target}\n` +
     `  point the element at the URL this is served from, e.g. assets-url="/opencalc/"\n`,
 );

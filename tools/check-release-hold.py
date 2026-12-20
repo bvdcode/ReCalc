@@ -1,22 +1,8 @@
 #!/usr/bin/env python3
-"""A release workflow cannot publish by accident.
+"""Check that only the browser package ships from main.
 
-The owner's instruction was that images are built but **not published** until
-they say so, and then only just before the desktop shell. An instruction like
-that is normally kept by somebody remembering it, which lasts until the person
-who remembers is not in the room.
-
-So it is checked instead. For every `release-*.yml`:
-
-  1. it is triggered by tags or by hand — **never** by a push to a branch, so
-     merging cannot publish;
-  2. its tag patterns are component-scoped, because two release workflows
-     watching one namespace means tagging either fires both;
-  3. any `workflow_dispatch` has a `dry_run` input defaulting to **true**, so
-     the manual path is safe unless a human deliberately says otherwise.
-
-What this does not do is stop a release. Pushing `server-v0.1.0` publishes, and
-that is the point: the hold is on *accidents*, not on intent.
+The desktop and image releases require component-specific tags or an
+explicit manual run with a dry run as the default.
 """
 
 import pathlib
@@ -27,7 +13,7 @@ import yaml
 RELEASES = sorted(pathlib.Path(".github/workflows").glob("release-*.yml"))
 
 
-def main():
+def main() -> int:
     if not RELEASES:
         print("no release workflows found", file=sys.stderr)
         return 1
@@ -37,6 +23,18 @@ def main():
         spec = yaml.safe_load(path.read_text())
         # PyYAML reads the `on:` key as the boolean True.
         triggers = spec.get("on", spec.get(True)) or {}
+
+        if path.name == "release-sdk.yml":
+            if triggers != {"push": {"branches": ["main"]}}:
+                problems.append(f"{path.name}: release only on pushes to main")
+            release = spec.get("jobs", {}).get("release", {})
+            if release.get("uses") != "bvdcode/github-workflows/.github/workflows/release.yml@v1":
+                problems.append(f"{path.name}: use the GitHub Release workflow")
+            if release.get("needs") != "package" or not release.get("with", {}).get("artifact-name"):
+                problems.append(f"{path.name}: publish the tested package as a release asset")
+            if spec.get("concurrency", {}).get("queue") != "max":
+                problems.append(f"{path.name}: queue pushes while the previous release is running")
+            continue
 
         push = triggers.get("push") or {}
         if "branches" in push:
@@ -92,8 +90,7 @@ def main():
             print(f"  {problem}", file=sys.stderr)
         return 1
 
-    names = ", ".join(p.stem for p in RELEASES)
-    print(f"release hold: {len(RELEASES)} workflow(s) ({names}) publish only on a scoped tag")
+    print(f"release hold: {len(RELEASES)} workflows checked for component-specific triggers")
     return 0
 
 

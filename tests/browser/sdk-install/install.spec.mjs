@@ -86,19 +86,19 @@ test("every module in the installed package loads, including the ones loaded on 
   const failures = watch(page);
   await page.goto("/index.html");
   await page.evaluate(() => document.getElementById("sheet").ready);
-  const modules = await (await page.request.get("/__installed")).json();
+  const { name: packageName, modules } = await (await page.request.get("/__installed")).json();
   expect(modules, "the package ships no modules").toContain("collab.js");
-  const errors = await page.evaluate(async (names) => {
+  const errors = await page.evaluate(async ({ packageName, names }) => {
     const out = [];
     for (const name of names) {
       try {
-        await import(`/node_modules/@opencalc/sheet/dist/${name}`);
+        await import(`/node_modules/${packageName}/dist/${name}`);
       } catch (e) {
         out.push(`${name}: ${e.message}`);
       }
     }
     return out;
-  }, modules);
+  }, { packageName, names: modules });
   expect(errors).toEqual([]);
   expect(failures).toEqual([]);
 });

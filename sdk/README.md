@@ -1,11 +1,20 @@
-# `sdk/` — the browser SDK
+# ReCalc browser SDK
 
-The published packages and the examples that prove they work.
+Install the archive for a specific [release](https://github.com/bvdcode/ReCalc/releases).
 
-## Packages
+```sh
+npm install https://github.com/bvdcode/ReCalc/releases/download/v0.1.0/recalc-0.1.0.tgz
+npx opencalc-assets public/opencalc
+```
 
-Assembled by [`build-packages.mjs`](build-packages.mjs) and published by
-[`release-sdk.yml`](../.github/workflows/release-sdk.yml) on an `sdk-v*` tag.
+Import `@bvdcode/recalc` to register `<opencalc-sheet assets-url="/opencalc/">`.
+Run the copy command on each build to serve the matching assets from your own origin.
+For headless use, import `@bvdcode/recalc/engine` and load `@bvdcode/recalc/engine.wasm`.
+Both entry points include TypeScript declarations. The archive has no runtime dependencies.
+
+## SDK source packages
+
+[`build-packages.mjs`](build-packages.mjs) assembles the following components locally.
 
 | Package | Contains |
 | --- | --- |
