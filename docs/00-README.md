@@ -177,6 +177,5 @@ server-mediated OT, not a CRDT (ADR-011,
 `docs/` remains the source of truth for *design*: a substantial design is
 settled here before it is implemented. It is no longer the source of truth for
 *state* — for that see [14-EXECUTION-TRACKER](14-EXECUTION-TRACKER.md) and the
-measured trackers above, and keep this section agreeing with
-[AGENTS.md](../AGENTS.md) §Current state and the phase table in
-[README.md](../README.md).
+measured trackers above. Keep this section in sync with the
+[README status table](../README.md#status).

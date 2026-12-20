@@ -2,9 +2,8 @@
 
 _Design note. **Built** — `PERF-11` is `Done`: `Expr::Reference` holds a
 `StoredRef` that is relative to the cell holding the formula unless
-`$`-anchored, so one tree serves a filled-down column. This is what agreeing to
-build looked like before anybody wrote code, per [AGENTS.md](../AGENTS.md), and
-it is kept for that reasoning rather than as a plan._
+`$`-anchored, so one tree serves a filled-down column. The original design
+rationale follows._
 
 > **One thing this change made possible is still open.** Storing references
 > relative to their own cell is also what makes an *absolute* reference the odd

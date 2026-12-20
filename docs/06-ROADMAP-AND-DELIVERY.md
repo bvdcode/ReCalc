@@ -81,7 +81,7 @@ evaluated.**
 every unmodeled construct; snapshots are golden-stable; formula ASTs round-trip
 through pretty-print.
 
-**Status: Done** (AGENTS.md §Current state: Phases 0–1E done).
+**Status: Done**
 
 ---
 

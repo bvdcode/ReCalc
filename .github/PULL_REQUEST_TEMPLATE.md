@@ -1,8 +1,3 @@
-<!--
-OpenCalc is design-first and doc-driven. See AGENTS.md and
-docs/11-DESIGN-FIRST-PROCESS.md. Fill every section; delete none.
--->
-
 ## Problem
 
 <!-- What and why. What can a host/user do afterward that they can't now? -->
@@ -15,8 +10,6 @@ docs/11-DESIGN-FIRST-PROCESS.md. Fill every section; delete none.
 - ADR(s): ADR-...
 
 ## Verification
-
-<!-- Results of the local gates (see CONTRIBUTING.md). -->
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`

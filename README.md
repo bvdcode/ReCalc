@@ -165,7 +165,7 @@ sdk/        npm packages
 docs/       design records and the execution tracker
 ```
 
-Contributor guide: [AGENTS.md](AGENTS.md).
+[Development and verification](docs/15-CI-AND-RELEASE-GATES.md)
 
 ## Status
 

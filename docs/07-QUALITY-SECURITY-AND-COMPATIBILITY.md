@@ -1,7 +1,6 @@
 # 07 — Quality, Security & Compatibility
 
-The non-negotiables. These outrank features and performance (see the ordered
-priorities in [AGENTS.md](../AGENTS.md)).
+Correctness and security take priority over features and performance.
 
 ## Quality
 

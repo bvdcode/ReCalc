@@ -12,8 +12,7 @@ final compatibility decisions.
 reader, the workbook model, the calc engine, the grid layout/render, a format
 adapter) and maintain its design, tests, fixtures, and tracker state.
 
-**Contributors** may propose designs and changes through the documented
-contribution process ([CONTRIBUTING.md](CONTRIBUTING.md)).
+**Contributors** may propose designs and changes through the [decision process](#decision-process).
 
 Named maintainers and subsystem owners will be recorded before the first public
 preview. Until then, repository write access is the authoritative maintainer

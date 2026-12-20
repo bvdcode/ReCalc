@@ -12,7 +12,7 @@
 > It is kept, not deleted, for two things that live nowhere else: the **wave
 > rule** — two units of work may run together only when they cannot touch the
 > same invariant — and the audit's own reasoning about why each defect was
-> invisible. Both are cited from CLAUDE.md.
+> invisible.
 
 **Status:** Complete — every tracked row closed; superseded as a work order by
 [14](14-EXECUTION-TRACKER.md)  
@@ -439,7 +439,7 @@ Every wave closes with the ordinary workspace gates plus the tests below.
 | Performance | Correctness oracle first, scaling on PRs, absolute duration/RSS on named baseline |
 | Documentation | Generated facts, contradiction scan, support claim linked to a biting gate |
 
-Required commands before a row becomes `Done` remain those in CONTRIBUTING.md.
+See the [verification gates](15-CI-AND-RELEASE-GATES.md) for the required checks.
 For Docker/product rows, Rust unit tests alone are never sufficient. For browser
 security and clipboard rows, a mocked WASM call alone is never sufficient.
 

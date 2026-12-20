@@ -1,9 +1,7 @@
 # 55 — SDK embedding and integration: design
 
-**Status: partly built, and overtaken in one direction.** This was written as
-the design to agree before implementing, per [AGENTS.md](../AGENTS.md) — the
-embed surface so far had been built ad hoc while chasing a CSS-isolation
-report, and that is exactly the do-over this project does not accept.
+**Status: partly built, and overtaken in one direction.** The initial embedding API
+grew out of work on CSS isolation. This document records its design.
 
 Since then the packages named in §2 have shipped: `sdk/packages/engine`,
 `sdk/packages/sheet` and `sdk/packages/react` are published at `0.0.0` by an
