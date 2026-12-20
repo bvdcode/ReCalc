@@ -49,6 +49,7 @@ fs.writeFileSync(path.join(app, "package.json"),
   JSON.stringify({ name: "opencalc-install-fixture", private: true, version: "0.0.0" }, null, 2));
 run("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline", "--ignore-scripts", tarball], app);
 if (process.env.RECALC_TARBALL) {
+  run("npm", ["exec", "--offline", "--", "opencalc-assets", "opencalc"], app);
   fs.copyFileSync(new URL("./engine.mjs", import.meta.url), path.join(app, "engine.mjs"));
   run(process.execPath, ["engine.mjs"], app);
 }
@@ -61,7 +62,8 @@ fs.writeFileSync(path.join(app, "index.html"), `<!doctype html>
 { "imports": { "${name}": "./node_modules/${name}/dist/embed.js" } }
 </script></head>
 <body style="margin:0">
-  <opencalc-sheet id="sheet" style="display:block;height:600px;width:1100px"></opencalc-sheet>
+  <opencalc-sheet id="sheet" ${process.env.RECALC_TARBALL ? 'assets-url="/opencalc/"' : ""}
+    style="display:block;height:600px;width:1100px"></opencalc-sheet>
   <script type="module">import "${name}";</script>
 </body></html>
 `);

@@ -8,8 +8,10 @@ const { name, version, private: isPrivate } = JSON.parse(read("@bvdcode/recalc/p
 assert.equal(basename(process.env.RECALC_TARBALL), `recalc-${version}.tgz`);
 assert.equal(isPrivate, true);
 assert.deepEqual(JSON.parse(read("@bvdcode/recalc/dist/opencalc-assets.json")), { name, version });
-assert.ok(read("@bvdcode/recalc/dist/fonts/cjk/manifest.json").length);
-assert.ok(read("@bvdcode/recalc/dist/fonts/cjk/jp-sans-400/000.woff2").length);
+assert.deepEqual(JSON.parse(readFileSync("opencalc/opencalc-assets.json", "utf8")), { name, version });
+assert.deepEqual(readFileSync("opencalc/LICENSE.txt"), readFileSync("node_modules/@bvdcode/recalc/LICENSE"));
+assert.ok(readFileSync("opencalc/fonts/cjk/manifest.json").length);
+assert.ok(readFileSync("opencalc/fonts/cjk/jp-sans-400/000.woff2").length);
 
 engine.initSync({ module: read("@bvdcode/recalc/engine.wasm") });
 engine.session_new();

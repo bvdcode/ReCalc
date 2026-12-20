@@ -35,6 +35,7 @@ export async function packRecalc(root, dist, sheet, version) {
     await cp(join(root, "LICENSE"), join(stage, "LICENSE"));
     await cp(join(root, "sdk/packages/sheet/bin"), join(stage, "bin"), { recursive: true });
     await cp(dist, join(stage, "dist"), { recursive: true });
+    await cp(join(root, "LICENSE"), join(stage, "dist/LICENSE.txt"));
     // Font slices are resolved from a manifest at runtime, outside the static import graph.
     await cp(join(root, "webapp/fonts/cjk"), join(stage, "dist/fonts/cjk"), { recursive: true });
     const filename = execFileSync("npm", ["pack", "--ignore-scripts", "--silent"], {
