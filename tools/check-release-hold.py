@@ -6,6 +6,7 @@ explicit manual run with a dry run as the default.
 """
 
 import pathlib
+import re
 import sys
 
 import yaml
@@ -27,9 +28,15 @@ def main() -> int:
         if path.name == "release-sdk.yml":
             if triggers != {"push": {"branches": ["main"]}}:
                 problems.append(f"{path.name}: release only on pushes to main")
-            release = spec.get("jobs", {}).get("release", {})
-            if release.get("uses") != "bvdcode/github-workflows/.github/workflows/release.yml@v1":
-                problems.append(f"{path.name}: use the GitHub Release workflow")
+            jobs = spec.get("jobs", {})
+            for step in jobs.get("package", {}).get("steps", []):
+                action = step.get("uses", "")
+                if action and not action.startswith("./") and not re.search(r"@[0-9a-f]{40}$", action):
+                    problems.append(f"{path.name}: pin {action} to a commit")
+            release = jobs.get("release", {})
+            workflow = r"bvdcode/github-workflows/\.github/workflows/release\.yml@[0-9a-f]{40}"
+            if not re.fullmatch(workflow, release.get("uses", "")):
+                problems.append(f"{path.name}: pin the GitHub Release workflow to a commit")
             if release.get("needs") != "package" or not release.get("with", {}).get("artifact-name"):
                 problems.append(f"{path.name}: publish the tested package as a release asset")
             if spec.get("concurrency", {}).get("queue") != "max":
@@ -72,8 +79,6 @@ def main() -> int:
     # The alternative is pasting one into a web form on release day, where it is
     # never reviewed and goes stale the moment anything changes. A public image
     # with no description is also the one thing a prospective user sees first.
-    import re
-
     for path in RELEASES:
         spec_text = path.read_text()
         for image in re.findall(r"- image: ([a-z0-9-]+)", spec_text):
