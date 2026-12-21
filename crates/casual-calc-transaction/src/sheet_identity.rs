@@ -3,43 +3,21 @@ use std::{borrow::Cow, collections::BTreeSet};
 
 use crate::{Operation, transform::SheetNames};
 
-use casual_calc_model::{Id, Sheet, SheetId, Workbook};
+use casual_calc_model::Workbook;
 
-/// Assign an unused id and name before recording an insertion. Keeping a free
-/// pair unchanged matters for undo, which restores the original sheet.
-pub fn prepare_sheet_insert(workbook: &Workbook, sheet: &mut Sheet) {
-    if workbook.sheets.iter().any(|s| s.id == sheet.id) {
-        let ids: BTreeSet<_> = workbook.sheets.iter().map(|s| s.id).collect();
-        let mut candidate = sheet.id.0.get();
-        while ids.contains(&sheet.id) {
-            candidate = candidate.wrapping_add(1).max(1);
-            sheet.id = SheetId(Id::new(candidate).expect("nonzero candidate"));
-        }
-    }
-    if workbook
+/// Pick the first available default name starting after the current tab count.
+#[must_use]
+pub fn new_sheet_name(workbook: &Workbook) -> String {
+    let used: BTreeSet<_> = workbook
         .sheets
         .iter()
-        .any(|s| s.name.eq_ignore_ascii_case(&sheet.name))
-    {
-        sheet.name = if let Some(n) = sheet
-            .name
-            .strip_prefix("Sheet")
-            .and_then(|n| n.parse::<u32>().ok())
-        {
-            let used = workbook
-                .sheets
-                .iter()
-                .map(|s| s.name.to_ascii_lowercase())
-                .collect::<BTreeSet<_>>();
-            let mut next = u64::from(n) + 1;
-            while used.contains(&format!("sheet{next}")) {
-                next += 1;
-            }
-            format!("Sheet{next}")
-        } else {
-            sheet_copy_name(workbook, &sheet.name)
-        };
+        .map(|sheet| sheet.name.to_ascii_lowercase())
+        .collect();
+    let mut next = workbook.sheets.len() + 1;
+    while used.contains(&format!("sheet{next}")) {
+        next += 1;
     }
+    format!("Sheet{next}")
 }
 
 /// Pick the first free copy suffix that fits an Excel tab name.

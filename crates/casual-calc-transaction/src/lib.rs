@@ -31,7 +31,7 @@ pub mod session;
 #[cfg(test)]
 mod session_tests;
 mod sheet_identity;
-pub use sheet_identity::{prepare_sheet_insert, sheet_copy_name};
+pub use sheet_identity::{new_sheet_name, sheet_copy_name};
 mod structural;
 pub mod transform;
 #[cfg(test)]
@@ -1271,13 +1271,13 @@ pub fn apply(workbook: &mut Workbook, op: Operation) -> Result<Operation, TxnErr
                 restore: dropped,
             })
         }
-        Operation::InsertSheet { index, mut sheet } => {
-            let at = index.min(workbook.sheets.len());
-            // A restore can insert a saved tab before its name is released
-            // by a retained one. Only a repeated ID needs repair on replay.
+        Operation::InsertSheet { index, sheet } => {
             if workbook.sheets.iter().any(|s| s.id == sheet.id) {
-                prepare_sheet_insert(workbook, &mut sheet);
+                return Err(TxnError::Invariant {
+                    reason: format!("Duplicate sheet ID {}", sheet.id.0),
+                });
             }
+            let at = index.min(workbook.sheets.len());
             workbook.sheets.insert(at, *sheet);
             Ok(Operation::RemoveSheet { index: at })
         }

@@ -88,19 +88,21 @@ fn two_optimistic_adds_match_server_order_resend_and_replay() {
 }
 
 #[test]
-fn replaying_a_log_with_repeated_generated_identity_stays_exportable() {
+fn duplicate_sheet_id_is_rejected_before_mutating_the_workbook() {
     session_new();
-    let base = session_snapshot().unwrap();
-    collab_begin(1.0, 0.0);
-    session_add_sheet().unwrap();
-    let wire = serde_json::to_string(&flush().ops[0]).unwrap();
-    collab_end();
-    session_load_snapshot(&base).unwrap();
-    collab_begin(2.0, 0.0);
-    collab_receive(&wire, 1.0).unwrap();
-    collab_receive(&wire, 2.0).unwrap();
-    collab_end();
-    check_book();
+    let snapshot = session_snapshot().unwrap();
+    let mut book = Workbook::from_snapshot(&snapshot).unwrap();
+    let mut duplicate = book.sheets[0].clone();
+    duplicate.name = "Budget".into();
+    let insert = casual_calc_transaction::Operation::InsertSheet {
+        index: 1,
+        sheet: Box::new(duplicate),
+    };
+    assert!(matches!(
+        casual_calc_transaction::apply(&mut book, insert),
+        Err(casual_calc_transaction::TxnError::Invariant { .. })
+    ));
+    assert_eq!(book.to_snapshot().unwrap(), snapshot);
 }
 
 #[test]
