@@ -28,6 +28,11 @@
 //!
 //! # What is not handled yet
 //!
+//! **Two concurrent insertions with the same sheet ID.** A pending sheet
+//! can already have cells and references. There is no operation to reassign
+//! its identity in place. New collaborative sheets use client-scoped IDs.
+//! Ordered replay, where the existing sheet always wins, is unambiguous.
+//!
 //! **Concurrent sheet reordering.** An ordinary edit follows its sheet across
 //! an insert, a remove or a move; what is refused is a [`Operation::MoveSheet`]
 //! being rebased across another sheet-level operation. A move is defined by the
@@ -89,6 +94,8 @@
 //! the untransformed op would be silently wrong, and silently wrong is the one
 //! outcome this layer must not produce: the two clients would diverge and
 //! nothing would say so.
+
+use std::borrow::Cow;
 
 use crate::{
     Operation, SheetFields,
@@ -414,9 +421,11 @@ fn transform_inner(
     if let Operation::Batch(members) = subject {
         let mut out = Vec::with_capacity(members.len());
         let mut other = against.clone();
+        let mut names = Cow::Borrowed(sheets);
         for member in members {
-            let rebased = transform_inner(member, &other, side, sheets, formulas)?;
-            other = transform_inner(&other, member, side.flip(), sheets, formulas)?;
+            let rebased = transform_inner(member, &other, side, &names, formulas)?;
+            other = transform_inner(&other, member, side.flip(), &names, formulas)?;
+            crate::sheet_identity::advance_tabs(&mut names, member);
             if !is_noop(&rebased) {
                 out.push(rebased);
             }
@@ -428,8 +437,10 @@ fn transform_inner(
         // members were applied in this order, so folding through them in that
         // order is already the composition.
         let mut current = subject.clone();
+        let mut names = Cow::Borrowed(sheets);
         for member in members {
-            current = transform_inner(&current, member, side, sheets, formulas)?;
+            current = transform_inner(&current, member, side, &names, formulas)?;
+            crate::sheet_identity::advance_tabs(&mut names, member);
             if is_noop(&current) {
                 return Ok(noop());
             }
@@ -446,6 +457,33 @@ fn transform_inner(
     }
     // A sheet-level operation being rebased across a *cell-level* one needs
     // nothing: adding or removing a sheet is unaffected by what is in the cells.
+    if let Operation::InsertSheet { index, sheet } = subject
+        && let Some(shift) = band_of(against).and_then(Band::shift)
+    {
+        let mut sheet = sheet.clone();
+        let carried = carried_shift(shift, &sheet.name, sheets)
+            .ok_or_else(|| unsupported(subject, against))?;
+        let mut edits = Vec::new();
+        for (at, cell) in sheet.cells.iter() {
+            if let Some(handle) = cell.formula {
+                let origin = Origin::at(at.row, at.col);
+                let mut updated = cell.clone();
+                updated.formula = Some(
+                    formulas
+                        .rebase(handle, &|expr| carried.cell_formula(expr, origin, origin))
+                        .ok_or_else(|| unsupported(subject, against))?,
+                );
+                edits.push((at, updated));
+            }
+        }
+        for (at, cell) in edits {
+            sheet.cells.set(at, cell);
+        }
+        return Ok(Operation::InsertSheet {
+            index: *index,
+            sheet,
+        });
+    }
     if renumbers_sheets(subject) {
         return Ok(subject.clone());
     }
@@ -484,7 +522,7 @@ fn transform_inner(
         (Some(a), Some(b)) if a != b => {
             return match band {
                 Some(band) if carries_formula(subject) => {
-                    rebase_onto_band(subject, band, sheets, formulas)
+                    rebase_onto_band(subject, band, side, sheets, formulas)
                 }
                 _ => Ok(subject.clone()),
             };
@@ -505,7 +543,7 @@ fn transform_inner(
         return Ok(resolve_contention(&renamed, against, side));
     };
 
-    rebase_onto_band(subject, band, sheets, formulas)
+    rebase_onto_band(subject, band, side, sheets, formulas)
 }
 
 /// Whether an operation writes a cell that holds a formula.
@@ -523,7 +561,7 @@ fn renumbers_sheets(op: &Operation) -> bool {
 
 /// Where the sheet at position `index` ends up after `against` runs, or `None`
 /// when `against` removed it.
-fn map_sheet_index(index: usize, against: &Operation) -> Option<usize> {
+pub(super) fn map_sheet_index(index: usize, against: &Operation) -> Option<usize> {
     match *against {
         Operation::InsertSheet { index: at, .. } => {
             Some(if index >= at { index + 1 } else { index })
@@ -553,25 +591,8 @@ fn map_sheet_index(index: usize, against: &Operation) -> Option<usize> {
 
 /// Where an insertion *position* — not a sheet — ends up after `against` runs.
 ///
-/// A position and an element shift differently at the boundary: inserting at
-/// the same index as another insert still means "before whatever is there now",
-/// so it shifts; an element at that index is the thing being pushed along.
-///
-/// **The tie needs `side`, and that is the whole subtlety.** For rows and
-/// columns it does not: inserted lines are empty and interchangeable, so which
-/// of two concurrent inserts at the same index ends up first is not an
-/// observable fact. A sheet carries identity and content, so it is. While both
-/// sides shifted on `position >= at`, two clients each adding a sheet at tab 1
-/// each put their own sheet *after* the other's — one replica held `[S, X, Y]`
-/// and the other `[S, Y, X]`, TP1 broken, and every later `sheet:`-indexed
-/// operation then addressed a different sheet on each. Nothing errored, and
-/// nothing later disagreed loudly enough to reveal it.
-///
-/// So the tie is broken by the order the server imposed: the operation ordered
-/// **later** yields and shifts right, the **earlier** one keeps the position it
-/// asked for. Both replicas compute the same answer because both are told the
-/// same order, which is exactly what a server-mediated transform is for
-/// (ADR-011).
+/// As with inserted lines, the later operation yields on a tie. Sheet order
+/// determines both the visible tab order and targets of subsequent edits.
 fn map_sheet_position(position: usize, against: &Operation, side: Side) -> Option<usize> {
     match *against {
         Operation::InsertSheet { index: at, .. } => {
@@ -636,10 +657,42 @@ fn rebase_across_sheets(
     let mut rebased = subject.clone();
     match &mut rebased {
         // An insertion position, not a sheet.
-        Operation::InsertSheet { index, .. } => match map_sheet_position(*index, against, side) {
-            Some(mapped) => *index = mapped,
-            None => return Err(unsupported(subject, against)),
-        },
+        Operation::InsertSheet { index, sheet } => {
+            *index = map_sheet_position(*index, against, side)
+                .ok_or_else(|| unsupported(subject, against))?;
+            if let Operation::InsertSheet {
+                index: other,
+                sheet: peer,
+            } = against
+            {
+                if sheet.id == peer.id {
+                    return Err(unsupported(subject, against));
+                }
+                if !sheet.name.eq_ignore_ascii_case(&peer.name) {
+                    return Ok(rebased);
+                }
+                // Insert the winner first. The shared name then still resolves
+                // when the optimistic tab yields it, so existing references stay put.
+                let later = match side {
+                    Side::Earlier => &peer.name,
+                    Side::Later => &sheet.name,
+                };
+                let name = crate::sheet_identity::concurrent_name(
+                    later,
+                    sheets.iter().map(|(n, _)| n.as_str()),
+                );
+                match side {
+                    Side::Later => sheet.name = name,
+                    Side::Earlier => {
+                        let index = *other + usize::from(*index <= *other);
+                        return Ok(Operation::Batch(vec![
+                            rebased,
+                            Operation::RenameSheet { index, name },
+                        ]));
+                    }
+                }
+            }
+        }
         // These name a sheet, and vanish with it — except that a rename does
         // not only touch the sheet it names. It rewrites every `Old!A1` in the
         // workbook, on every other sheet and in the defined names, so dropping
@@ -918,6 +971,13 @@ fn rebase_across_rename(
     }
     let refuse = || unsupported(subject, against);
     let old = sheets.get(*index).ok_or_else(refuse)?.0.clone();
+    if sheets
+        .iter()
+        .enumerate()
+        .any(|(i, (n, _))| i != *index && n.eq_ignore_ascii_case(&old))
+    {
+        return Ok(subject.clone());
+    }
     // **The snapshot already shows the new name, so the old one is unknowable.**
     // `RenameSheet` carries only the name it is moving *to*; the name it is
     // moving *from* is a fact about state, and the only place it can come from
@@ -935,9 +995,22 @@ fn rebase_across_rename(
     if old == *name {
         return Err(refuse());
     }
+    rename_carried(subject, &old, name, formulas)
+}
+
+pub(super) fn rename_carried(
+    subject: &Operation,
+    old: &str,
+    name: &str,
+    formulas: &mut dyn FormulaTable,
+) -> Result<Operation, TransformError> {
+    let refuse = || TransformError::Unsupported {
+        subject: "formula",
+        against: "RenameSheet",
+    };
     let rename = |expr: &Expr| {
         let mut renamed = expr.clone();
-        casual_calc_formula::rename_sheet_references(&mut renamed, &old, name);
+        casual_calc_formula::rename_sheet_references(&mut renamed, old, name);
         renamed
     };
     Ok(match subject.clone() {
@@ -973,7 +1046,7 @@ fn rebase_across_rename(
 /// A [`Operation::Batch`] never reaches here — `transform` has already split it
 /// into members — so it deliberately answers `false` rather than recursing into
 /// something that cannot arrive.
-fn carries_a_reference(op: &Operation) -> bool {
+pub(super) fn carries_a_reference(op: &Operation) -> bool {
     match op {
         Operation::SetCell { cell, .. } => cell.as_ref().is_some_and(|c| c.formula.is_some()),
         Operation::SetDefinedNames(_) => true,
@@ -1117,6 +1190,7 @@ pub(super) fn rebase_cell_formula(
 fn rebase_onto_band(
     subject: &Operation,
     band: Band,
+    side: Side,
     sheets: &SheetNames,
     formulas: &mut dyn FormulaTable,
 ) -> Result<Operation, TransformError> {
@@ -1190,14 +1264,14 @@ fn rebase_onto_band(
             // inserting a row does not move a column — so only the same axis needs
             // arithmetic.
             Operation::InsertRows { sheet, at, count } if band.axis == Axis::Row => {
-                rebase_insert(band, at, count).map_or_else(noop, |at| Operation::InsertRows {
+                rebase_insert(band, at, side).map_or_else(noop, |at| Operation::InsertRows {
                     sheet,
                     at,
                     count,
                 })
             }
             Operation::InsertColumns { sheet, at, count } if band.axis == Axis::Col => {
-                rebase_insert(band, at, count).map_or_else(noop, |at| Operation::InsertColumns {
+                rebase_insert(band, at, side).map_or_else(noop, |at| Operation::InsertColumns {
                     sheet,
                     at,
                     count,
@@ -1322,10 +1396,12 @@ fn rebase_onto_band(
 
 /// Where an insert at `at` lands after `band`, or `None` when the band swallowed
 /// the position it was inserting at.
-fn rebase_insert(band: Band, at: u32, _count: u32) -> Option<u32> {
+fn rebase_insert(band: Band, at: u32, side: Side) -> Option<u32> {
     if band.inserting {
-        // Ties shift. Both sides compute the same function, so both agree.
-        return Some(if at >= band.at { at + band.count } else { at });
+        // Only the later insertion moves on a tie. Otherwise the two bands
+        // cross when a batch restores the contents of its newly inserted lines.
+        let shift = at > band.at || (at == band.at && side == Side::Later);
+        return Some(if shift { at + band.count } else { at });
     }
     let end = band.at.saturating_add(band.count);
     if at > band.at && at < end {
@@ -1609,7 +1685,7 @@ fn same_target(a: &Operation, b: &Operation) -> bool {
 }
 
 /// The cell an operation writes, when it writes exactly one.
-fn cell_target(op: &Operation) -> Option<(usize, CellRef)> {
+pub(super) fn cell_target(op: &Operation) -> Option<(usize, CellRef)> {
     match *op {
         Operation::SetCell { sheet, at, .. }
         | Operation::SetValue { sheet, at, .. }

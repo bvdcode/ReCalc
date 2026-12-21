@@ -301,3 +301,20 @@ pub fn session_version_add(meta: &str, bytes: Vec<u8>) -> Result<(), JsError> {
         Ok(())
     })
 }
+
+#[test]
+fn restoring_a_deleted_copy_brings_back_its_images() {
+    session_open(include_bytes!("../../../fixtures/corpus/47668.xlsx")).unwrap();
+    session_duplicate_sheet(0).unwrap();
+    session_load_snapshot(&session_snapshot().unwrap()).unwrap();
+    let version: serde_json::Value = serde_json::from_str(
+        &session_capture_version("named", Some("copy".to_owned()), 1.0).unwrap(),
+    )
+    .unwrap();
+    let images = session_images(1);
+    assert_ne!(images, "[]");
+    session_delete_sheet(1).unwrap();
+    session_add_sheet().unwrap();
+    session_restore_version(version["id"].as_f64().unwrap(), 2.0).unwrap();
+    assert_eq!(session_images(1), images);
+}

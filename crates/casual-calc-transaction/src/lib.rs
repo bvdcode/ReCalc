@@ -24,11 +24,14 @@ use casual_calc_model::{
 mod block_shift_tests;
 #[cfg(test)]
 mod grid_edge_tests;
+mod history_rebase;
 pub mod protocol;
 pub mod restore;
 pub mod session;
 #[cfg(test)]
 mod session_tests;
+mod sheet_identity;
+pub use sheet_identity::{prepare_sheet_insert, sheet_copy_name};
 mod structural;
 pub mod transform;
 #[cfg(test)]
@@ -1268,8 +1271,13 @@ pub fn apply(workbook: &mut Workbook, op: Operation) -> Result<Operation, TxnErr
                 restore: dropped,
             })
         }
-        Operation::InsertSheet { index, sheet } => {
+        Operation::InsertSheet { index, mut sheet } => {
             let at = index.min(workbook.sheets.len());
+            // A restore can insert a saved tab before its name is released
+            // by a retained one. Only a repeated ID needs repair on replay.
+            if workbook.sheets.iter().any(|s| s.id == sheet.id) {
+                prepare_sheet_insert(workbook, &mut sheet);
+            }
             workbook.sheets.insert(at, *sheet);
             Ok(Operation::RemoveSheet { index: at })
         }
@@ -1335,7 +1343,13 @@ pub fn apply(workbook: &mut Workbook, op: Operation) -> Result<Operation, TxnErr
             // Follow the rename in every cross-sheet reference (`Old!A1` ->
             // `New!A1`) so a referenced sheet's formulas don't silently break.
             // The inverse renames back and this same pass reverses the rewrite.
-            if previous != name {
+            if previous != name
+                && !workbook
+                    .sheets
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| i != index && s.name.eq_ignore_ascii_case(&previous))
+            {
                 rename_sheet_in_formulas(workbook, &previous, &name);
             }
             Ok(Operation::RenameSheet {
@@ -1570,6 +1584,8 @@ fn replace_cell(
 pub struct History {
     undo: Vec<Operation>,
     redo: Vec<Operation>,
+    undo_barrier: Option<transform::TransformError>,
+    redo_barrier: Option<transform::TransformError>,
     /// How many undo entries to keep. `None` is unbounded.
     ///
     /// Unbounded is right for a short session and wrong for a long one: an
@@ -1681,6 +1697,7 @@ impl History {
         // thing for a batch host to ask for.
         self.trim();
         self.redo.clear();
+        self.redo_barrier = None;
         Ok(())
     }
 
@@ -1693,6 +1710,8 @@ impl History {
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.undo_barrier = None;
+        self.redo_barrier = None;
         self.seal();
     }
 
@@ -1830,6 +1849,11 @@ impl History {
     /// `None` when there was nothing to undo, which is not an error.
     pub fn undo(&mut self, workbook: &mut Workbook) -> Result<Option<Operation>, TxnError> {
         let Some(op) = self.undo.pop() else {
+            if let Some(error) = &self.undo_barrier {
+                return Err(TxnError::Invariant {
+                    reason: format!("Cannot undo after a remote change: {error}"),
+                });
+            }
             return Ok(None);
         };
         // Cloned because `apply` consumes it and gives back the *inverse*; what
@@ -1854,6 +1878,11 @@ impl History {
     /// travels the same way for the same reason.
     pub fn redo(&mut self, workbook: &mut Workbook) -> Result<Option<Operation>, TxnError> {
         let Some(op) = self.redo.pop() else {
+            if let Some(error) = &self.redo_barrier {
+                return Err(TxnError::Invariant {
+                    reason: format!("Cannot redo after a remote change: {error}"),
+                });
+            }
             return Ok(None);
         };
         let applied = op.clone();

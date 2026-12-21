@@ -503,6 +503,7 @@ pub struct Restored {
 pub struct WorkbookSession {
     workbook: Workbook,
     history: History,
+    reserved_sheet_ids: BTreeSet<SheetId>,
     /// Who this session's edits are by (`HIST-02`), interned into the
     /// workbook's author table. `None` in a local session, where there is one
     /// author and naming them would be noise.
@@ -657,6 +658,7 @@ impl WorkbookSession {
             author: None,
             calculation: config.calculation.unwrap_or_default(),
             history: History::with_depth(config.undo_depth),
+            reserved_sheet_ids: workbook.sheets.iter().map(|sheet| sheet.id).collect(),
             workbook,
             report: CompatibilityReport::default(),
             config,
@@ -692,6 +694,7 @@ impl WorkbookSession {
             author: None,
             calculation: config.calculation.unwrap_or_default(),
             history: History::with_depth(config.undo_depth),
+            reserved_sheet_ids: workbook.sheets.iter().map(|sheet| sheet.id).collect(),
             workbook,
             report: CompatibilityReport::default(),
             config,
@@ -760,8 +763,9 @@ impl WorkbookSession {
         }
         Ok(Self {
             author: None,
-            workbook,
             history: History::with_depth(config.undo_depth),
+            reserved_sheet_ids: workbook.sheets.iter().map(|sheet| sheet.id).collect(),
+            workbook,
             report,
             config,
             calculation,
@@ -881,6 +885,7 @@ impl WorkbookSession {
             author: None,
             calculation: config.calculation.unwrap_or_default(),
             history: History::with_depth(config.undo_depth),
+            reserved_sheet_ids: workbook.sheets.iter().map(|sheet| sheet.id).collect(),
             workbook,
             report,
             config,
@@ -933,6 +938,7 @@ impl WorkbookSession {
             author: None,
             calculation,
             history: History::with_depth(config.undo_depth),
+            reserved_sheet_ids: workbook.sheets.iter().map(|sheet| sheet.id).collect(),
             workbook,
             report,
             config,
@@ -983,6 +989,7 @@ impl WorkbookSession {
             author: None,
             calculation: config.calculation.unwrap_or_default(),
             history: History::with_depth(config.undo_depth),
+            reserved_sheet_ids: workbook.sheets.iter().map(|sheet| sheet.id).collect(),
             workbook,
             // Reading delimited text degrades nothing: every field is either
             // typed or interned, and what it *cannot* represent is not in the
@@ -1681,6 +1688,48 @@ impl WorkbookSession {
     /// Whether an undone edit can be redone.
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    /// Reserve an identity for a new tab, including copies. Deleted tabs can
+    /// still exist in the version store and in the undo and redo stacks.
+    pub fn next_sheet_id(&mut self, namespace: u64) -> SheetId {
+        let mut counter = self.reserved_sheet_ids.len() as u64;
+        loop {
+            counter += 1;
+            let id = SheetId(Id::from_parts(namespace, counter));
+            if self.workbook.sheets.iter().all(|sheet| sheet.id != id)
+                && self.reserved_sheet_ids.insert(id)
+            {
+                return id;
+            }
+        }
+    }
+
+    /// Apply a peer operation, keeping local history aligned with the workbook.
+    /// The caller controls the recalculation budget after receipt.
+    ///
+    /// # Errors
+    ///
+    /// Returns the collaboration session's error if the edit cannot be received.
+    pub fn receive_remote(
+        &mut self,
+        client: &mut casual_calc_transaction::session::ClientSession,
+        incoming: &casual_calc_transaction::wire::WireOperation,
+        revision: u64,
+    ) -> Result<(), casual_calc_transaction::session::SessionError> {
+        for op in self.take_applied() {
+            client.record(op);
+        }
+        client.receive_with_history(
+            &mut self.workbook,
+            incoming,
+            revision,
+            Some(&mut self.history),
+        )?;
+        self.history.note_foreign_change();
+        self.source = None;
+        self.recalc.invalidate();
+        Ok(())
     }
 
     /// Undo the last edit, then recalculate.

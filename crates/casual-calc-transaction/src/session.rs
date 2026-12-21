@@ -635,10 +635,26 @@ impl ClientSession {
         incoming: &WireOperation,
         revision: u64,
     ) -> Result<(), SessionError> {
+        self.receive_with_history(workbook, incoming, revision, None)
+    }
+
+    /// Receive a peer edit and move the host's undo and redo targets through
+    /// the same effective operation that lands on the optimistic workbook.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::receive`]. A refused arrival leaves history untouched.
+    pub fn receive_with_history(
+        &mut self,
+        workbook: &mut Workbook,
+        incoming: &WireOperation,
+        revision: u64,
+        history: Option<&mut crate::History>,
+    ) -> Result<(), SessionError> {
         if self.desynced {
             return Err(SessionError::Desynced);
         }
-        match self.merge(workbook, incoming, revision) {
+        match self.merge(workbook, incoming, revision, history) {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.desynced = true;
@@ -654,6 +670,7 @@ impl ClientSession {
         workbook: &mut Workbook,
         incoming: &WireOperation,
         revision: u64,
+        history: Option<&mut crate::History>,
     ) -> Result<(), SessionError> {
         // Localised first, into this workbook's own tables, before it is
         // compared with anything local.
@@ -676,21 +693,37 @@ impl ClientSession {
         let sheets = sheet_names(workbook);
         let outstanding = self.sent.iter().flat_map(|chunk| chunk.ops.iter());
         // Buffered rather than written in place: see "Atomic" above.
-        let mut rebased: Vec<Operation> = Vec::new();
-        for local in outstanding.chain(self.pending.iter()) {
+        let mut rebased: Vec<Operation> = outstanding.chain(self.pending.iter()).cloned().collect();
+        let conflict = crate::sheet_identity::resolve_pending(
+            &arriving,
+            &mut rebased,
+            &sheets,
+            workbook,
+            true,
+        )?;
+        for local in &mut rebased {
             let rebased_arrival =
                 transform_with_formulas(&arriving, local, Side::Earlier, &sheets, workbook)?;
-            rebased.push(transform_with_formulas(
-                local,
+            *local = transform_with_formulas(local, &arriving, Side::Later, &sheets, workbook)?;
+            arriving = rebased_arrival;
+        }
+        if let Some(mut conflict) = conflict {
+            let rename = transform_with_formulas(
+                &conflict.rename,
                 &arriving,
                 Side::Later,
                 &sheets,
                 workbook,
-            )?);
-            arriving = rebased_arrival;
+            )?;
+            // Install the committed tab before the conflicting name is released.
+            conflict.references.extend([arriving, rename]);
+            arriving = Operation::Batch(conflict.references);
         }
 
-        if !is_noop(&arriving) {
+        if let Some(history) = history {
+            apply(workbook, arriving.clone())?;
+            history.rebase(&arriving, &sheets, workbook);
+        } else if !is_noop(&arriving) {
             apply(workbook, arriving)?;
         }
 
@@ -849,14 +882,23 @@ impl ServerSession {
         // Localise before transforming: the transform compares positions and
         // fields, and an operation still carrying the sender's handles would
         // transform correctly and then write a cell nothing here can resolve.
-        let incoming: Vec<Operation> = submission
+        let mut incoming: Vec<Operation> = submission
             .ops
             .iter()
             .cloned()
             .map(|wire| wire.localise(workbook))
             .collect();
 
-        let sheets = sheet_names(workbook);
+        let mut sheets = std::borrow::Cow::Owned(sheet_names(workbook));
+        for committed in &history {
+            crate::sheet_identity::resolve_pending(
+                committed,
+                &mut incoming,
+                &sheets,
+                workbook,
+                false,
+            )?;
+        }
         for op in &incoming {
             let mut current = op.clone();
             for committed in &mut history {
@@ -875,6 +917,9 @@ impl ServerSession {
             // already expressed in coordinates that include it. Rebasing it
             // here too would shift it a second time — which is exactly what a
             // two-operation chunk against concurrent history caught.
+            // Later operations in this submission must see the names already
+            // allocated, even when distinct long names truncate to one stem.
+            crate::sheet_identity::advance_tabs(&mut sheets, &current);
             rebased.push(current);
         }
 

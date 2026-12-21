@@ -9,6 +9,16 @@ use super::*;
 // the backoff — which is where a browser wants them, and which keeps this
 // testable without one.
 
+pub(super) fn new_sheet_id(session: &mut WorkbookSession) -> SheetId {
+    // The client namespace travels in the existing id, even on resend.
+    let namespace = COLLAB.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(0x5348, |client| client.id().0)
+    });
+    session.next_sheet_id(namespace)
+}
+
 thread_local! {
     /// This participant's view, once it has joined a document.
     static COLLAB: RefCell<Option<ClientSession>> = const { RefCell::new(None) };
@@ -304,8 +314,8 @@ pub fn collab_receive(wire: &str, revision: f64) -> Result<String, JsError> {
             let collab = collab
                 .as_mut()
                 .ok_or_else(|| JsError::new("not in a collaborative session"))?;
-            collab
-                .receive(session.workbook_mut(), &incoming, revision as u64)
+            session
+                .receive_remote(collab, &incoming, revision as u64)
                 .map_err(js)
         })
     })?;
